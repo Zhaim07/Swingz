@@ -1,16 +1,443 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SwingPod | Swing Replay</title><style>body{margin:0;background:#0b1915;color:#eef8f0;font:16px system-ui,-apple-system,sans-serif}main{max-width:600px;margin:auto;padding:18px}h1{color:#b9f279;margin-bottom:4px}.sub{color:#b9cfc1;margin-top:0}.card{background:#173126;padding:16px;border-radius:16px;margin:14px 0}video{width:100%;background:#050a08;border-radius:12px;max-height:65vh;object-fit:contain}button,a.action{display:inline-block;background:#b9f279;color:#122116;border:0;border-radius:10px;padding:12px 16px;font-weight:700;text-decoration:none;margin:5px 5px 5px 0;font-size:15px}button:disabled{opacity:.4}#stop{background:#f4b6aa}#status{color:#d5e5d9;line-height:1.5}.note{font-size:14px;color:#b9cfc1;line-height:1.5}a{color:#b9f279} .controls{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.controls button{margin:2px}.metric{color:#b9f279;font-weight:700} </style></head><body><main><h1>⛳ SwingPod</h1><p class="sub">Phase 1 · Record your golf swing</p><section class="card"><h2>1. Camera</h2><video id="preview" autoplay muted playsinline></video><div><button id="startCamera">Start camera</button><button id="record" disabled>● Record swing</button><button id="stop" disabled>■ Stop</button></div><p id="status" role="status" aria-live="polite">Camera is off.</p></section><section class="card"><h2>2. Review your swing</h2><video id="playback" controls playsinline></video><div class="controls"><button id="slow" type="button">0.25× Slow</button><button id="normal" type="button">1× Normal</button><button id="back" type="button">◀ Step back</button><button id="forward" type="button">Step forward ▶</button></div><p class="note">Time: <span id="time">0.00</span>s · Playback speed: <span id="speed" class="metric">1×</span></p><p><a id="download" class="action" hidden>Save recording</a></p><p class="note">Recordings stay on your device. Step controls move approximately 1/30 second and are not guaranteed frame-accurate. Automatic body tracking and swing diagnosis are not implemented yet.</p></section><p class="note">For testing, use a dry swing with no ball. Place the phone outside the club's swing path. Camera access requires localhost or HTTPS and your permission. On iPhone, open the site in Safari over HTTPS.</p></main><script>
-const el=id=>document.getElementById(id);let stream=null,recorder=null,chunks=[],videoUrl=null;
-function message(text){el('status').textContent=text}
-function resetButtons(){el('record').disabled=!stream;el('stop').disabled=true}
-el('startCamera').addEventListener('click',async()=>{try{if(!navigator.mediaDevices?.getUserMedia)throw Error('Camera requires a secure HTTPS page or localhost.');if(stream)stream.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}});el('preview').srcObject=stream;await el('preview').play();resetButtons();message('Camera ready. Position the phone safely and press Record swing.')}catch(e){message('Could not start camera: '+e.message)}});
-el('record').addEventListener('click',()=>{if(!stream)return;if(!window.MediaRecorder){message('This browser does not support recording. Try a recent version of Safari or Chrome.');return}try{const options={};const types=['video/mp4','video/webm;codecs=vp8','video/webm'];const mime=types.find(t=>MediaRecorder.isTypeSupported(t));if(mime)options.mimeType=mime;chunks=[];recorder=new MediaRecorder(stream,options);recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onerror=()=>message('Recording error. Please try again.');recorder.onstop=()=>{const blob=new Blob(chunks,{type:recorder.mimeType||'video/mp4'});if(videoUrl)URL.revokeObjectURL(videoUrl);videoUrl=URL.createObjectURL(blob);el('playback').src=videoUrl;el('download').href=videoUrl;el('download').download='swingpod-swing.'+(blob.type.includes('webm')?'webm':'mp4');el('download').hidden=false;message('Recording ready! Press play to review your swing.');resetButtons()};recorder.start();el('record').disabled=true;el('stop').disabled=false;message('Recording… Perform a safe practice swing, then press Stop.')}catch(e){message('Recording could not start: '+e.message)}});
-el('stop').addEventListener('click',()=>{if(recorder?.state==='recording')recorder.stop();el('stop').disabled=true});
-const playback=el('playback');
-el('slow').addEventListener('click',()=>{playback.playbackRate=.25;el('speed').textContent='0.25×'});
-el('normal').addEventListener('click',()=>{playback.playbackRate=1;el('speed').textContent='1×'});
-function step(seconds){if(!playback.src){message('Record a swing first.');return;}playback.pause();const duration=Number.isFinite(playback.duration)?playback.duration:0;playback.currentTime=Math.max(0,Math.min(duration,playback.currentTime+seconds));}
-el('back').addEventListener('click',()=>step(-1/30));
-el('forward').addEventListener('click',()=>step(1/30));
-playback.addEventListener('timeupdate',()=>{el('time').textContent=playback.currentTime.toFixed(2)});
-window.addEventListener('pagehide',()=>{if(stream)stream.getTracks().forEach(t=>t.stop());if(videoUrl)URL.revokeObjectURL(videoUrl)});
-</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>SwingPod V5</title>
+<style>
+:root{--bg:#0d1a12;--card:#17291d;--ink:#f1f6f0;--mute:#9fb3a4;--go:#c6f25b;--line:#2b4332}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 24px)}
+main{max-width:520px;margin:0 auto}
+h1{font-size:22px;margin:14px 0 2px}h2{font-size:17px;margin:0 0 8px}
+p{margin:6px 0}small,.mute{color:var(--mute)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+button,.btn{font:600 16px system-ui;border:1px solid var(--line);border-radius:12px;background:#22392a;color:var(--ink);padding:12px 14px;min-height:46px}
+button.go{background:var(--go);color:#10200f;border-color:var(--go);width:100%;font-size:19px}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row>*{flex:1}
+select{font-size:16px;width:100%;padding:10px;border-radius:10px;background:#22392a;color:var(--ink);border:1px solid var(--line)}
+#stage{position:relative;background:#000;border-radius:14px;overflow:hidden;margin-top:10px}
+#view{display:block;width:100%;max-height:68vh;object-fit:contain}
+#status{position:absolute;left:8px;right:8px;top:8px;background:#000b;border-radius:10px;padding:10px;text-align:center;font-weight:700;font-size:20px}
+#count{position:absolute;right:10px;bottom:6px;font-size:64px;font-weight:800;color:var(--go);text-shadow:0 2px 8px #000}
+#fps{position:absolute;left:10px;bottom:8px;font-size:12px;color:#fffa}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:#0004;border-radius:10px;padding:8px}.stat b{display:block;font-size:22px}
+#replayCanvas{width:100%;max-height:65vh;object-fit:contain;background:#000;border-radius:10px}
+[hidden]{display:none!important}
+li{margin:4px 0}
+</style>
+</head>
+<body>
+<main>
+<h1>⛳ SwingPod</h1>
+<p class="mute">Your Phone. Your Swing. <small>V5 · face-on swing detection</small></p>
+
+<section id="setup">
+  <div class="card">
+    <h2>Set up (face-on)</h2>
+    <ol>
+      <li>Stand the iPhone upright, about hip height, 2.5–3.5 m away, facing your chest.</li>
+      <li>Keep your whole body in view, with room above your head.</li>
+      <li>Use good light, with no other people in the picture.</li>
+      <li>Check that your club can swing freely: ceiling, walls, lights, people.</li>
+    </ol>
+  </div>
+  <div class="card">
+    <label for="facing">Camera</label>
+    <select id="facing"><option value="user">Front (you can see the screen)</option><option value="environment">Back (better quality)</option></select>
+    <p><button class="go" id="start">Start Session</button></p>
+    <label class="btn" style="display:block;text-align:center">Analyse a saved video<input id="file" type="file" accept="video/*" hidden></label>
+    <p id="msg" class="mute" role="status">Video is processed on your phone; this app does not upload it. The first start needs internet to download the pose model.</p>
+  </div>
+</section>
+
+<section id="live" hidden>
+  <div id="stage">
+    <canvas id="view"></canvas>
+    <div id="status">Loading…</div>
+    <div id="count">0</div>
+    <div id="fps"></div>
+  </div>
+  <div class="row"><button id="stop">End Session</button></div>
+</section>
+
+<section id="result" class="card" hidden>
+  <h2 id="rTitle"></h2>
+  <div class="stats" id="rStats"></div>
+  <p id="rTip"></p>
+  <div class="row"><button id="rReplay">Slow-motion replay</button><button id="rReject">Not a swing</button></div>
+</section>
+
+<section id="replay" class="card" hidden>
+  <h2>Replay</h2>
+  <canvas id="replayCanvas"></canvas>
+  <input id="scrub" type="range" min="0" value="0" style="width:100%" aria-label="Replay position">
+  <div class="row" id="phases"></div>
+  <div class="row"><button id="play">Play ¼ speed</button><button id="close">Close</button></div>
+</section>
+
+<section id="summary" class="card" hidden>
+  <h2>This session</h2>
+  <div id="sum"></div>
+  <div class="row"><button id="csv">Save results (CSV)</button></div>
+</section>
+
+<p class="mute"><small>All numbers are estimates from a single 2D camera. SwingPod V5 does not measure the ball, club, speed or distance. Full swings only: chips and putts are not counted.</small></p>
+</main>
+
+<script id="engine">
+/* Swing detection. Pure logic: feed it pose frames, it reports state and swings. */
+function createSwingDetector(onState, onSwing) {
+  let state = '', hist = [], addr = null, sw = null, coolUntil = 0;
+  const set = s => { if (s !== state) { state = s; onState(s); } };
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+
+  function features(f) {
+    if (!f.lm) return null;
+    const p = i => ({ x: f.lm[i].x * f.w, y: f.lm[i].y * f.h, v: f.lm[i].visibility ?? 1 });
+    const need = [0, 11, 12, 23, 24, 27, 28];
+    const full = need.every(i => { const l = f.lm[i]; return (l.visibility ?? 1) > 0.5 && l.x > 0 && l.x < 1 && l.y > 0 && l.y < 1; });
+    const ls = p(11), rs = p(12), lw = p(15), rw = p(16);
+    const S = mid(ls, rs), H = mid(p(23), p(24));
+    let hands = null, grip = false;
+    if (lw.v > 0.3 && rw.v > 0.3) { hands = mid(lw, rw); grip = dist(lw, rw) < 0.5 * dist(S, H); }
+    else if (lw.v > 0.3) hands = lw; else if (rw.v > 0.3) hands = rw;
+    return { t: f.t, full, S, H, hands, grip, torso: dist(S, H), sw: dist(ls, rs), nose: p(0),
+             arms: { left: [ls, p(13), lw], right: [rs, p(14), rw] } };
+  }
+
+  function reset(s) { addr = null; sw = null; hist = []; set(s); }
+
+  function push(frame) {
+    const f = features(frame);
+    if (!sw) {
+      if (!f || !f.full) return reset('nobody');
+      if (f.t < coolUntil) return;
+    } else if (!f || !f.hands) {
+      if (frame.t - sw.lastSeen > 500) reset('lost');
+      return;
+    }
+    if (!sw) return waitForAddress(f);
+    track(f);
+  }
+
+  function waitForAddress(f) {
+    const low = f.hands && f.grip && (f.hands.y - f.S.y) / f.torso > 0.55 && Math.abs(f.hands.x - f.H.x) < 0.7 * f.torso;
+    if (addr) {
+      const d = f.hands ? dist(f.hands, addr.hands) / addr.torso : 0;
+      if (d < 0.12) { addr.last = f; return set('ready'); }
+      if (d > 0.3) { // takeaway has begun
+        sw = { start: addr.last.t, frames: [addr.last, f], side: 0, minHy: 9, lastSeen: f.t, impact: null, finish: null };
+        return set('swinging');
+      }
+      // Small drift or waggle: keep the address unless a new still position forms.
+    }
+    if (!low) { hist = []; if (!addr) set('address'); return; }
+    hist.push(f);
+    while (f.t - hist[0].t > 900) hist.shift();
+    const still = f.t - hist[0].t >= 700 && hist.every(h => dist(h.hands, f.hands) < 0.1 * f.torso);
+    if (still) { addr = { ...f, last: f }; set('ready'); }
+    else if (!addr) set('address');
+  }
+
+  function track(f) {
+    const T = addr.torso, a = addr.hands;
+    const dx = (f.hands.x - a.x) / T, hy = (f.hands.y - f.S.y) / T;
+    const prev = sw.frames[sw.frames.length - 1];
+    sw.frames.push(f); sw.lastSeen = f.t;
+    if (!sw.impact && hy > 0.6 && sw.minHy > 0.25 && dist(f.hands, a) / T < 0.12) sw.start = f.t; // still at address
+    if (!sw.side && Math.abs(dx) > 0.4) sw.side = Math.sign(dx);
+    if (!sw.impact) {
+      sw.minHy = Math.min(sw.minHy, hy);
+      const pdx = (prev.hands.x - a.x) / T;
+      const crossed = sw.side && sw.minHy < 0.25 && hy > 0.45 && pdx * sw.side > 0 && dx * sw.side <= 0;
+      if (crossed) {
+        const t = prev.t + (f.t - prev.t) * (pdx / (pdx - dx || 1));
+        const before = sw.frames.filter(x => x.t > sw.start && x.t < t);
+        const top = before.filter(x => (x.hands.y - x.S.y) / T <= sw.minHy + 0.08).pop();
+        const down = top ? t - top.t : 0;
+        if (top && down >= 100 && down <= 700 && top.t - sw.start >= 250) sw.impact = { t, f, top };
+        else return reset('address'); // too slow or too odd to be a swing
+      } else if (sw.minHy > 0.25 && f.t - sw.start > 500 && dist(f.hands, a) / T < 0.2) {
+        sw = null; return set('ready'); // waggle
+      }
+    } else if (!sw.finish) {
+      if (dx * sw.side < -0.3 && hy < 0.4) sw.finish = f;
+      else if (f.t - sw.impact.t > 1200) return reset('address');
+    } else if (f.t - sw.finish.t > 600) return complete();
+    if (sw.frames.length && f.t - sw.frames[0].t > 6000) reset('address');
+  }
+
+  function complete() {
+    const { start, frames, side, impact, finish } = sw, top = impact.top, target = -side;
+    const W = addr.sw || addr.torso;
+    const tilt = x => Math.atan2((x.S.x - x.H.x) * side, x.H.y - x.S.y) * 180 / Math.PI;
+    const hand = side < 0 ? 'right' : 'left';
+    const [s, e, w] = top.arms[hand === 'right' ? 'left' : 'right'];
+    let elbow = null;
+    if (Math.min(s.v, e.v, w.v) > 0.5) {
+      const u = { x: s.x - e.x, y: s.y - e.y }, v = { x: w.x - e.x, y: w.y - e.y };
+      elbow = Math.acos(Math.max(-1, Math.min(1, (u.x * v.x + u.y * v.y) / (Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y))))) * 180 / Math.PI;
+    }
+    const upTo = frames.filter(x => x.t >= start && x.t <= impact.t);
+    const fps = (frames.length - 1) * 1000 / (frames[frames.length - 1].t - frames[0].t);
+    const back = top.t - start, down = impact.t - top.t;
+    const result = {
+      hand, fps: Math.round(fps), backMs: Math.round(back), downMs: Math.round(down),
+      tempo: fps >= 18 ? +(back / down).toFixed(1) : null,
+      headPct: Math.round(Math.max(...upTo.map(x => Math.abs(x.nose.x - addr.nose.x))) / W * 100),
+      hipPct: Math.round((impact.f.H.x - addr.H.x) * target / W * 100),
+      tiltAddress: Math.round(tilt(addr)), tiltImpact: Math.round(tilt(impact.f)),
+      leadElbow: elbow === null ? null : Math.round(elbow),
+      times: { address: start, top: top.t, impact: impact.t, finish: finish.t }
+    };
+    coolUntil = frames[frames.length - 1].t + 1500;
+    reset('saved');
+    onSwing(result);
+  }
+  return { push };
+}
+if (typeof module !== 'undefined') module.exports = { createSwingDetector };
+</script>
+
+<script>
+const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+const $ = id => document.getElementById(id);
+const BONES = [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+const TEXT = { nobody:'Step back: show your whole body', address:'Take your address and hold still', ready:'Ready: swing', swinging:'Swinging…', saved:'Swing saved', lost:'Lost your hands. Set up again' };
+
+let landmarker, video, stream, detector, running = false, mirror = false, fileMode = false, wake = null, audio;
+let buffer = [], swings = [], modelClock = 0, frames = 0, fpsAt = 0, current = null;
+
+const view = $('view'), vctx = view.getContext('2d');
+
+async function loadModel() {
+  if (landmarker) return;
+  const { FilesetResolver, PoseLandmarker } = await import(VISION + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(VISION + '/wasm');
+  const make = delegate => PoseLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1 });
+  landmarker = await make('GPU').catch(() => make('CPU'));
+}
+
+function beep(freq) {
+  if (!audio || fileMode) return;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = freq; g.gain.value = 0.25; o.connect(g); g.connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + 0.15);
+}
+
+function newDetector() {
+  buffer = [];
+  detector = createSwingDetector(s => {
+    $('status').textContent = TEXT[s];
+    if (s === 'ready') beep(880);
+  }, addSwing);
+}
+
+function skeleton(ctx, lm, w, h) {
+  if (!lm) return;
+  ctx.strokeStyle = '#c6f25b'; ctx.lineWidth = Math.max(2, w / 150);
+  for (const [a, b] of BONES) { ctx.beginPath(); ctx.moveTo(lm[a].x * w, lm[a].y * h); ctx.lineTo(lm[b].x * w, lm[b].y * h); ctx.stroke(); }
+}
+
+function paint(ctx, image, lm, flip) {
+  const { width: w, height: h } = ctx.canvas;
+  ctx.save();
+  if (flip) { ctx.translate(w, 0); ctx.scale(-1, 1); }
+  ctx.drawImage(image, 0, 0, w, h);
+  skeleton(ctx, lm, w, h);
+  ctx.restore();
+}
+
+const small = document.createElement('canvas');
+function processFrame(t) {
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w) return;
+  const k = Math.min(1, 640 / Math.max(w, h));
+  small.width = Math.round(w * k); small.height = Math.round(h * k);
+  small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
+  modelClock = Math.max(modelClock + 1, Math.round(performance.now()));
+  const lm = landmarker.detectForVideo(small, modelClock).landmarks[0] || null;
+  buffer.push({ t, lm, jpg: small.toDataURL('image/jpeg', 0.6), w: small.width, h: small.height });
+  while (t - buffer[0].t > 7000) buffer.shift();
+  if (view.width !== small.width || view.height !== small.height) { view.width = small.width; view.height = small.height; }
+  paint(vctx, small, lm, mirror);
+  detector.push({ t, lm, w, h });
+  frames++;
+  if (performance.now() - fpsAt > 1000) { $('fps').textContent = frames + ' frames/s'; frames = 0; fpsAt = performance.now(); }
+}
+
+function loop() {
+  if (!running) return;
+  let last = -1;
+  const tick = () => {
+    if (!running) return;
+    if (video.currentTime !== last && video.readyState >= 2) { last = video.currentTime; processFrame(performance.now()); }
+    requestAnimationFrame(tick);
+  };
+  tick();
+}
+
+function show(live) {
+  $('setup').hidden = live; $('live').hidden = !live;
+  if (live) { $('summary').hidden = true; $('result').hidden = true; $('replay').hidden = true; swings = []; $('count').textContent = 0; }
+}
+
+const lockScreen = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
+document.addEventListener('visibilitychange', () => { if (running && !fileMode && !document.hidden) lockScreen(); });
+
+async function startCamera() {
+  $('start').disabled = true; fileMode = false;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audio = audio || (AC && new AC()); audio?.resume();
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('The camera needs this page opened over https:// in Safari.');
+    const facingMode = $('facing').value;
+    mirror = facingMode === 'user';
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
+    video = document.createElement('video'); video.muted = true; video.playsInline = true; video.srcObject = stream;
+    await video.play();
+    show(true); $('status').textContent = 'Loading pose model…';
+    await loadModel();
+    if (!stream) return;
+    newDetector(); running = true; lockScreen(); loop();
+  } catch (e) { fail(e); }
+  $('start').disabled = false;
+}
+
+function fail(e) {
+  stop();
+  $('msg').textContent = e.name === 'NotAllowedError' ? 'Camera access was declined. Allow it in Safari settings, then try again.'
+    : 'Could not start: ' + (e.message || 'check your internet connection and reload.');
+}
+
+async function analyseFile(file) {
+  if (!file) return;
+  fileMode = true; mirror = false; show(true); $('status').textContent = 'Loading…';
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto';
+  try {
+    await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('This video format could not be read.')); v.src = url; v.load(); });
+    await loadModel();
+    video = v; newDetector(); running = true;
+    for (let t = 0; running && t < v.duration; t += 1 / 30) {
+      await new Promise(ok => { v.onseeked = ok; v.currentTime = t + 0.001; });
+      if (running) processFrame(t * 1000);
+    }
+    if (running) { running = false; $('status').textContent = `Video finished: ${swings.length} swing(s) found`; summarise(); }
+  } catch (e) { fail(e); }
+  URL.revokeObjectURL(url);
+}
+
+function stop() {
+  running = false;
+  stream?.getTracks().forEach(t => t.stop()); stream = null;
+  wake?.release().catch(() => {}); wake = null;
+  show(false); summarise();
+}
+
+function addSwing(r) {
+  r.n = swings.length + 1; r.rejected = false;
+  r.clip = buffer.filter(f => f.t >= r.times.address - 500);
+  r.mirror = mirror;
+  swings.push(r);
+  if (swings.length > 8) swings[swings.length - 9].clip = null; // limit memory
+  current = r; beep(1320); showResult(r); summarise();
+}
+
+function tip(r) {
+  if (r.headPct > 35) return 'One thing to try: keep your head quieter until after the ball position.';
+  if (r.leadElbow !== null && r.leadElbow < 140) return 'One thing to try: a slightly longer lead arm at the top.';
+  if (r.tempo !== null && r.tempo < 2.2) return 'One thing to try: a smoother, unhurried backswing.';
+  if (r.tempo !== null && r.tempo > 4.2) return 'One thing to try: a more continuous backswing, without a long pause.';
+  return 'Nothing stood out. Aim to repeat that rhythm.';
+}
+
+const good = () => swings.filter(s => !s.rejected);
+function showResult(r) {
+  $('count').textContent = good().length;
+  $('result').hidden = false;
+  $('rTitle').textContent = `Swing ${r.n} · ${r.hand}-handed` + (r.rejected ? ' (removed)' : '');
+  const stats = [
+    ['Tempo', r.tempo === null ? 'n/a' : r.tempo + ' : 1'],
+    ['Down to impact', (r.downMs / 1000).toFixed(2) + ' s'],
+    ['Head movement', r.headPct + '% of shoulders'],
+    ['Hips at impact', Math.abs(r.hipPct) + '% ' + (r.hipPct >= 0 ? 'to target' : 'from target')],
+    ['Spine tilt: setup → impact', r.tiltAddress + '° → ' + r.tiltImpact + '°'],
+    ['Lead elbow at top', r.leadElbow === null ? 'not visible' : r.leadElbow + '°']
+  ];
+  $('rStats').replaceChildren(...stats.map(([k, v]) => {
+    const d = document.createElement('div'); d.className = 'stat';
+    const s = document.createElement('small'), b = document.createElement('b'); s.textContent = k; b.textContent = v; d.append(s, b); return d;
+  }));
+  $('rTip').textContent = tip(r) + (r.fps < 18 ? ` (Only ${r.fps} frames/s, so tempo is hidden.)` : '');
+  $('rReplay').disabled = !r.clip;
+  $('rReject').textContent = r.rejected ? 'Restore swing' : 'Not a swing';
+}
+
+function summarise() {
+  const g = good();
+  $('summary').hidden = !swings.length;
+  if (!swings.length) return;
+  const t = g.map(s => s.tempo).filter(x => x !== null);
+  let text = `${g.length} swing(s), ${swings.length - g.length} removed.`;
+  if (t.length > 1) {
+    const m = t.reduce((a, b) => a + b) / t.length;
+    const sd = Math.sqrt(t.reduce((a, b) => a + (b - m) ** 2, 0) / t.length);
+    text += ` Average tempo ${m.toFixed(1)} : 1, typical variation ±${sd.toFixed(1)}.`;
+  }
+  $('sum').textContent = text;
+}
+
+/* Replay */
+let ri = 0, timer = null;
+const rc = $('replayCanvas'), rctx = rc.getContext('2d');
+function frameAt(i) {
+  const c = current.clip; ri = Math.max(0, Math.min(c.length - 1, i));
+  const f = c[ri], img = new Image();
+  img.onload = () => { if (rc.width !== f.w) { rc.width = f.w; rc.height = f.h; } paint(rctx, img, f.lm, current.mirror); };
+  img.src = f.jpg; $('scrub').value = ri;
+}
+const halt = () => { clearTimeout(timer); timer = null; $('play').textContent = 'Play ¼ speed'; };
+function play() {
+  if (timer) return halt();
+  if (ri >= current.clip.length - 1) ri = 0;
+  $('play').textContent = 'Pause';
+  const step = () => {
+    frameAt(ri);
+    if (ri >= current.clip.length - 1) return halt();
+    timer = setTimeout(() => { ri++; step(); }, (current.clip[ri + 1].t - current.clip[ri].t) * 4);
+  };
+  step();
+}
+$('rReplay').onclick = () => {
+  halt(); $('replay').hidden = false; $('scrub').max = current.clip.length - 1;
+  $('phases').replaceChildren(...Object.entries(current.times).map(([name, t]) => {
+    const b = document.createElement('button'); b.textContent = name[0].toUpperCase() + name.slice(1);
+    const clip = current.clip;
+    b.onclick = () => { halt(); frameAt(clip.reduce((best, f, i) => Math.abs(f.t - t) < Math.abs(clip[best].t - t) ? i : best, 0)); };
+    return b;
+  }));
+  frameAt(0); $('replay').scrollIntoView({ behavior: 'smooth' });
+};
+$('scrub').oninput = e => { halt(); frameAt(+e.target.value); };
+$('play').onclick = play;
+$('close').onclick = () => { halt(); $('replay').hidden = true; };
+$('rReject').onclick = () => { current.rejected = !current.rejected; showResult(current); summarise(); };
+$('csv').onclick = () => {
+  const keys = ['n','rejected','hand','fps','tempo','backMs','downMs','headPct','hipPct','tiltAddress','tiltImpact','leadElbow'];
+  const rows = [keys.join(','), ...swings.map(s => keys.map(k => s[k] ?? '').join(','))];
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
+  a.download = 'swingpod-session.csv'; a.click();
+};
+$('start').onclick = startCamera;
+$('stop').onclick = stop;
+$('file').onchange = e => { analyseFile(e.target.files[0]); e.target.value = ''; };
+</script>
+</body>
+</html>
