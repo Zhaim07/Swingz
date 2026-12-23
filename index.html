@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>SwingPod V5</title>
+<title>SwingPod V8</title>
 <style>
 :root{--bg:#0d1a12;--card:#17291d;--ink:#f1f6f0;--mute:#9fb3a4;--go:#c6f25b;--line:#2b4332}
 *{box-sizing:border-box}
@@ -19,7 +19,7 @@ button:disabled{opacity:.5}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row>*{flex:1}
 select{font-size:16px;width:100%;padding:10px;border-radius:10px;background:#22392a;color:var(--ink);border:1px solid var(--line)}
 #stage{position:relative;background:#000;border-radius:14px;overflow:hidden;margin-top:10px}
-#view{display:block;width:100%;max-height:68vh;object-fit:contain}
+#view{display:block;width:100%;max-height:46vh;object-fit:contain}
 #status{position:absolute;left:8px;right:8px;top:8px;background:#000b;border-radius:10px;padding:10px;text-align:center;font-weight:700;font-size:20px}
 #count{position:absolute;right:10px;bottom:6px;font-size:64px;font-weight:800;color:var(--go);text-shadow:0 2px 8px #000}
 #fps{position:absolute;left:10px;bottom:8px;font-size:12px;color:#fffa}
@@ -33,7 +33,7 @@ li{margin:4px 0}
 <body>
 <main>
 <h1>⛳ SwingPod</h1>
-<p class="mute">Your Phone. Your Swing. <small>V5 · face-on swing detection</small></p>
+<p class="mute">Your Phone. Your Swing. <small>V8 · swing, ball and course</small></p>
 
 <section id="setup">
   <div class="card">
@@ -43,11 +43,15 @@ li{margin:4px 0}
       <li>Keep your whole body in view, with room above your head.</li>
       <li>Use good light, with no other people in the picture.</li>
       <li>Check that your club can swing freely: ceiling, walls, lights, people.</li>
+      <li>Use a foam ball whose colour stands out from the floor. A circle shows when it is found; tap the ball on screen if it is missed.</li>
+      <li>Indoors, hit only into a net or a clear, safe space.</li>
     </ol>
   </div>
   <div class="card">
     <label for="facing">Camera</label>
     <select id="facing"><option value="user">Front (you can see the screen)</option><option value="environment">Back (better quality)</option></select>
+    <p><label for="trigger">Virtual shot launches</label><select id="trigger"><option value="hit">When the ball is hit</option><option value="swing">On every full swing (no ball needed)</option></select></p>
+    <p><label for="club">Club</label><select id="club"><option>Auto</option><option>Driver</option><option>5 iron</option><option>7 iron</option><option>9 iron</option><option>Wedge</option></select></p>
     <p><button class="go" id="start">Start Session</button></p>
     <label class="btn" style="display:block;text-align:center">Analyse a saved video<input id="file" type="file" accept="video/*" hidden></label>
     <p id="msg" class="mute" role="status">Video is processed on your phone; this app does not upload it. The first start needs internet to download the pose model.</p>
@@ -55,6 +59,8 @@ li{margin:4px 0}
 </section>
 
 <section id="live" hidden>
+  <canvas id="course" width="720" height="440" style="width:100%;border-radius:14px;margin-top:10px"></canvas>
+  <p id="shotInfo" role="status"></p>
   <div id="stage">
     <canvas id="view"></canvas>
     <div id="status">Loading…</div>
@@ -85,7 +91,7 @@ li{margin:4px 0}
   <div class="row"><button id="csv">Save results (CSV)</button></div>
 </section>
 
-<p class="mute"><small>All numbers are estimates from a single 2D camera. SwingPod V5 does not measure the ball, club, speed or distance. Full swings only: chips and putts are not counted.</small></p>
+<p class="mute"><small>All numbers are estimates from a single 2D camera. Face-on video cannot show whether the ball starts left or right, and does not measure spin. Course distances are a game estimate, not a measurement. Full swings only: chips and putts are not counted.</small></p>
 </main>
 
 <script id="engine">
@@ -204,6 +210,206 @@ function createSwingDetector(onState, onSwing) {
 if (typeof module !== 'undefined') module.exports = { createSwingDetector };
 </script>
 
+<script id="ball">
+/* V6 ball detection. Pure functions on {data,width,height} images. */
+const Ball = (() => {
+  const diff = (d, i, c) => Math.abs(d[i] - c[0]) + Math.abs(d[i+1] - c[1]) + Math.abs(d[i+2] - c[2]);
+  function blobs(img, box, test) {
+    const x0 = Math.max(0, Math.floor(box.x0)), y0 = Math.max(0, Math.floor(box.y0));
+    const x1 = Math.min(img.width, Math.ceil(box.x1)), y1 = Math.min(img.height, Math.ceil(box.y1));
+    const w = x1 - x0, h = y1 - y0, out = [];
+    if (w <= 0 || h <= 0) return out;
+    const on = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) on[y*w+x] = test(((y+y0)*img.width + x + x0) * 4) ? 1 : 0;
+    for (let s = 0; s < w * h; s++) {
+      if (!on[s]) continue;
+      const stack = [s]; on[s] = 0;
+      let n = 0, sx = 0, sy = 0, r = 0, g = 0, b = 0, a = w, c = 0, e = h, f = 0;
+      while (stack.length) {
+        const k = stack.pop(), x = k % w, y = (k / w) | 0, i = ((y+y0)*img.width + x + x0) * 4;
+        n++; sx += x; sy += y; r += img.data[i]; g += img.data[i+1]; b += img.data[i+2];
+        a = Math.min(a, x); c = Math.max(c, x); e = Math.min(e, y); f = Math.max(f, y);
+        for (const m of [x > 0 ? k-1 : -1, x < w-1 ? k+1 : -1, k-w, k+w]) if (m >= 0 && m < w*h && on[m]) { on[m] = 0; stack.push(m); }
+      }
+      out.push({ n, x: x0 + sx/n, y: y0 + sy/n, bw: c-a+1, bh: f-e+1, colour: [r/n, g/n, b/n], edge: a === 0 || e === 0 || c === w-1 || f === h-1 });
+    }
+    return out;
+  }
+  function background(img, box) {
+    const ch = [[], [], []];
+    for (let y = Math.max(0, box.y0|0); y < Math.min(img.height, box.y1); y += 3)
+      for (let x = Math.max(0, box.x0|0); x < Math.min(img.width, box.x1); x += 3) {
+        const i = (y * img.width + x) * 4; for (let k = 0; k < 3; k++) ch[k].push(img.data[i+k]);
+      }
+    return ch.map(v => v.sort((a, b) => a - b)[v.length >> 1] || 0);
+  }
+  /* Small, round, contrasting object on the floor between the feet. */
+  function find(img, lm, tap) {
+    if (!lm) return null;
+    const W = img.width, H = img.height, P = i => ({ x: lm[i].x * W, y: lm[i].y * H });
+    const T = Math.hypot((P(11).x + P(12).x - P(23).x - P(24).x) / 2, (P(11).y + P(12).y - P(23).y - P(24).y) / 2);
+    const d = Math.max(4, 0.086 * T), L = P(27), R = P(28), ay = (L.y + R.y) / 2;
+    const box = tap ? { x0: tap.x*W - 2.5*d, x1: tap.x*W + 2.5*d, y0: tap.y*H - 2.5*d, y1: tap.y*H + 2.5*d }
+      : { x0: Math.min(L.x, R.x), x1: Math.max(L.x, R.x), y0: ay - 0.05*T, y1: ay + 0.5*T };
+    const bg = background(img, box), area = Math.PI * d * d / 4;
+    const feet = [27, 28, 29, 30, 31, 32].filter(i => lm[i] && (lm[i].visibility ?? 1) > 0.5).map(P);
+    const mid = tap ? { x: tap.x*W, y: tap.y*H } : { x: (L.x + R.x) / 2, y: ay + 0.15*T };
+    const found = blobs(img, box, i => diff(img.data, i, bg) > 90).filter(o =>
+      !o.edge && o.n > 0.35*area && o.n < 2.8*area && o.bw/o.bh > 0.6 && o.bw/o.bh < 1.6 && o.n/(o.bw*o.bh) > 0.55 &&
+      (tap || feet.every(q => Math.hypot(q.x - o.x, q.y - o.y) > 0.14*T)));
+    found.sort((a, b) => Math.hypot(a.x-mid.x, a.y-mid.y) - Math.hypot(b.x-mid.x, b.y-mid.y));
+    const o = found[0];
+    return o ? { x: o.x, y: o.y, d: Math.sqrt(4 * o.n / Math.PI), colour: o.colour, torso: T } : null;
+  }
+  function presence(img, ball) {
+    const r = ball.d / 2; let n = 0, hit = 0;
+    for (let y = Math.floor(ball.y - r); y <= ball.y + r; y++) for (let x = Math.floor(ball.x - r); x <= ball.x + r; x++) {
+      if (x < 0 || y < 0 || x >= img.width || y >= img.height || Math.hypot(x-ball.x, y-ball.y) > r) continue;
+      n++; if (diff(img.data, (y*img.width + x)*4, ball.colour) < 80) hit++;
+    }
+    return n ? hit / n : 0;
+  }
+  /* frames: [{t,img}] in time order, ref: image at address, target: +1 or -1 in image x. */
+  function analyse(frames, ref, ball, impactT, target) {
+    const after = frames.filter(f => f.t > impactT + 120);
+    if (after.length < 3) return { status: 'unsure' };
+    const seen = after.map(f => presence(f.img, ball) >= 0.45), share = seen.filter(Boolean).length / seen.length;
+    if (share > 0.7) return { status: 'still' };
+    if (share > 0.2) return { status: 'unsure' };
+    const pts = []; let last = { x: ball.x, y: ball.y }, heading = null;
+    for (const f of frames.filter(f => f.t >= impactT - 120 && f.t <= impactT + 450)) {
+      const d = f.img.data;
+      const c = blobs(f.img, { x0: 0, x1: f.img.width, y0: 0, y1: ball.y + ball.d },
+        i => diff(d, i, ball.colour) < 110 && diff(d, i, ref.data.subarray(i, i+3)) > 70)
+        .filter(o => o.n > 0.15*ball.d*ball.d && o.n < 6*ball.d*ball.d && (o.x - last.x)*target > ball.d)
+        .map(o => ({ ...o, a: Math.atan2(last.y - o.y, (o.x - last.x)*target) }))
+        .filter(o => o.a > -0.1 && o.a < 1.25 && (heading === null || Math.abs(o.a - heading) < 0.25))
+        .sort((p, q) => Math.hypot(p.x-last.x, p.y-last.y) - Math.hypot(q.x-last.x, q.y-last.y))[0];
+      if (!c) continue;
+      pts.push({ t: f.t, x: c.x, y: c.y }); last = c;
+      const first = pts[0]; heading = Math.atan2(ball.y - first.y, (first.x - ball.x)*target);
+    }
+    const out = { status: 'hit', points: pts, launch: null, speed: null };
+    if (pts.length >= 2) {
+      const a = pts[0], b = pts[pts.length-1];
+      out.launch = Math.round(Math.atan2(ball.y - b.y, (b.x - ball.x)*target) * 180 / Math.PI);
+      out.speed = Math.round(Math.hypot(b.x-a.x, b.y-a.y) * (0.5 / ball.torso) / ((b.t - a.t) / 1000));
+    }
+    return out;
+  }
+  return { find, presence, analyse };
+})();
+</script>
+
+<script id="sim">
+/* V8 course, flight and drawing. No external library. */
+const Sim = (() => {
+  const CLUBS = { Driver: [200, 13], '5 iron': [150, 16], '7 iron': [130, 20], '9 iron': [105, 25], Wedge: [75, 31] };
+  const HOLES = [
+    { par: 3, len: 135, water: [[-4, 70, 16]], bunkers: [[13, 130, 5]] },
+    { par: 4, len: 310, water: [[-32, 190, 18]], bunkers: [[15, 205, 7], [-13, 300, 5]] },
+    { par: 5, len: 440, water: [[30, 265, 20]], bunkers: [[-16, 200, 8], [14, 430, 6]] }
+  ];
+  function fly(speed, launchDeg) {
+    const a = launchDeg * Math.PI / 180, dt = 0.02, path = [];
+    let d = 0, h = 0, vd = speed * Math.cos(a), vh = speed * Math.sin(a);
+    for (let t = 0; t < 12; t += dt) {
+      const v = Math.hypot(vd, vh);
+      const ad = -0.0048*v*vd - 0.0028*v*vh, ah = -9.81 - 0.0048*v*vh + 0.0028*v*vd;
+      vd += ad*dt; vh += ah*dt; d += vd*dt; h += vh*dt;
+      path.push({ t: t + dt, d, h: Math.max(0, h) });
+      if (h <= 0) break;
+    }
+    return { path, carry: d };
+  }
+  function speedFor(carry, launch) {
+    let lo = 5, hi = 110;
+    for (let i = 0; i < 30; i++) { const m = (lo+hi)/2; if (fly(m, launch).carry < carry) lo = m; else hi = m; }
+    return lo;
+  }
+  const newRound = () => ({ hole: 0, x: 0, z: 0, strokes: 0, total: 0, done: false });
+  const toPin = g => Math.hypot(g.x, HOLES[g.hole].len - g.z);
+  const autoClub = m => Object.keys(CLUBS).find(k => CLUBS[k][0] <= m + 12) || 'Wedge';
+  /* Direction is not measured by a face-on camera, so every shot goes at the pin. */
+  function shot(g, club, power, measuredLaunch) {
+    const dist = toPin(g), name = club === 'Auto' ? autoClub(dist) : club, [carry, typical] = CLUBS[name];
+    const launch = measuredLaunch == null ? typical : Math.min(typical + 8, Math.max(typical - 8, measuredLaunch));
+    const want = carry * power * (name === 'Wedge' && dist < carry ? Math.max(0.3, dist / carry) : 1);
+    const f = fly(speedFor(want, typical), launch);
+    const from = { x: g.x, z: g.z }, ux = -g.x / (dist || 1), uz = (HOLES[g.hole].len - g.z) / (dist || 1);
+    const path = f.path.map(p => ({ t: p.t, x: from.x + ux*p.d, z: from.z + uz*p.d, h: p.h }));
+    const end = path[path.length-1];
+    g.x = end.x; g.z = end.z; g.strokes++;
+    let note = '';
+    const inCircle = c => Math.hypot(g.x - c[0], g.z - c[1]) < c[2];
+    if (HOLES[g.hole].water.some(inCircle)) { g.strokes++; g.x = from.x; g.z = from.z; note = 'Water: one penalty stroke'; }
+    else if (HOLES[g.hole].bunkers.some(inCircle)) note = 'In the bunker';
+    const left = toPin(g);
+    let finished = false;
+    if (left <= 20) { const putts = left < 0.5 ? 0 : left < 3 ? 1 : 2; g.strokes += putts; finished = true; note = `On the green, ${putts} putt(s) added. Hole score ${g.strokes} (par ${HOLES[g.hole].par})`; }
+    return { club: name, carry: Math.round(f.carry), left: Math.round(left), path, from, note, finished };
+  }
+  function next(g) {
+    g.total += g.strokes; g.strokes = 0; g.x = 0; g.z = 0;
+    if (g.hole === HOLES.length - 1) g.done = true; else g.hole++;
+  }
+
+  function draw(ctx, g, ball, trail, from) {
+    const W = ctx.canvas.width, H = ctx.canvas.height, hole = HOLES[g.hole], F = W * 0.9, horizon = H * 0.4;
+    const at = ball || { x: g.x, z: g.z, h: 0 }, origin = from || g;
+    const yaw = Math.atan2(-origin.x, hole.len - origin.z), sin = Math.sin(yaw), cos = Math.cos(yaw);
+    const cam = { x: at.x - sin*9, z: at.z - cos*9, h: 3 + at.h*0.92 };
+    const view = (x, z, h) => { const dx = x - cam.x, dz = z - cam.z; return [dx*cos - dz*sin, h - cam.h, dx*sin + dz*cos]; };
+    const screen = v => [W/2 + v[0]*F/v[2], horizon - v[1]*F/v[2]];
+    const poly = (points, colour) => {
+      const v = points.map(p => view(p[0], p[1], 0)), c = [];
+      for (let i = 0; i < v.length; i++) {
+        const a = v[i], b = v[(i+1) % v.length];
+        if (a[2] >= 1) c.push(a);
+        if ((a[2] >= 1) !== (b[2] >= 1)) { const k = (1 - a[2]) / (b[2] - a[2]); c.push(a.map((q, j) => q + (b[j] - q)*k)); }
+      }
+      if (c.length < 3) return;
+      ctx.beginPath(); c.forEach((p, i) => ctx[i ? 'lineTo' : 'moveTo'](...screen(p))); ctx.closePath(); ctx.fillStyle = colour; ctx.fill();
+    };
+    const circle = (x, z, r, colour) => poly(Array.from({ length: 24 }, (_, i) => [x + r*Math.cos(i*Math.PI/12), z + r*Math.sin(i*Math.PI/12)]), colour);
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon); sky.addColorStop(0, '#4f93d8'); sky.addColorStop(1, '#d6ecf7');
+    ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#2f6b33'; ctx.fillRect(0, horizon, W, H - horizon);
+    for (let z = -30, i = 0; z < hole.len + 10; z += 10, i++) poly([[-22, z], [22, z], [22, z+10], [-22, z+10]], i % 2 ? '#4f9b43' : '#5aab4b');
+    circle(0, hole.len, 16, '#7fd069');
+    hole.water.forEach(c => circle(c[0], c[1], c[2], '#3b86c4'));
+    hole.bunkers.forEach(c => circle(c[0], c[1], c[2], '#e4d29a'));
+    const things = [{ x: 0, z: hole.len, flag: true }];
+    for (let z = 5, i = 0; z < hole.len + 80; z += 13, i++) for (const side of [-1, 1]) things.push({ x: side*(30 + (i*7 + (side > 0 ? 3 : 0)) % 11), z, size: 7 + (i*5) % 4 });
+    things.map(o => ({ o, v: view(o.x, o.z, 0) })).filter(a => a.v[2] > 3).sort((a, b) => b.v[2] - a.v[2]).forEach(({ o, v }) => {
+      const [x, y] = screen(v), k = F / v[2];
+      if (o.flag) {
+        const tall = Math.max(24, 3*k);
+        ctx.fillStyle = '#eee'; ctx.fillRect(x - 1, y - tall, 2, tall);
+        ctx.fillStyle = '#e23b2e'; ctx.beginPath(); ctx.moveTo(x, y - tall); ctx.lineTo(x + tall*0.45, y - tall*0.85); ctx.lineTo(x, y - tall*0.7); ctx.fill();
+        return;
+      }
+      ctx.fillStyle = '#5b4630'; ctx.fillRect(x - 0.25*k, y - 2*k, 0.5*k, 2*k);
+      for (const [up, r, col] of [[0.45, 0.32, '#1f4f27'], [0.68, 0.26, '#28622f'], [0.86, 0.17, '#327338']]) {
+        ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y - o.size*up*k, o.size*r*k, 0, 7); ctx.fill();
+      }
+    });
+    if (trail && trail.length > 1) {
+      ctx.strokeStyle = '#fff9'; ctx.lineWidth = 2; ctx.beginPath(); let pen = false;
+      for (const p of trail) { const v = view(p.x, p.z, p.h); if (v[2] < 1) { pen = false; continue; } ctx[pen ? 'lineTo' : 'moveTo'](...screen(v)); pen = true; }
+      ctx.stroke();
+    }
+    const shade = view(at.x, at.z, 0), v = view(at.x, at.z, at.h + 0.05);
+    ctx.fillStyle = '#0005'; ctx.beginPath(); ctx.ellipse(...screen(shade), 6, 2.5, 0, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(...screen(v), 5, 0, 7); ctx.fill();
+    ctx.fillStyle = '#000a'; ctx.fillRect(0, 0, W, 34); ctx.fillStyle = '#fff'; ctx.font = '600 17px system-ui';
+    ctx.textAlign = 'left'; ctx.fillText(`Hole ${g.hole+1} · Par ${hole.par}`, 10, 23);
+    ctx.textAlign = 'right'; ctx.fillText(`${Math.round(Math.hypot(at.x, hole.len - at.z))} m to pin · Shot ${g.strokes + (ball ? 0 : 1)}`, W - 10, 23);
+  }
+  return { HOLES, CLUBS, fly, speedFor, newRound, toPin, shot, next, draw };
+})();
+</script>
+
 <script>
 const VISION = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
@@ -213,6 +419,8 @@ const TEXT = { nobody:'Step back: show your whole body', address:'Take your addr
 
 let landmarker, video, stream, detector, running = false, mirror = false, fileMode = false, wake = null, audio;
 let buffer = [], swings = [], modelClock = 0, frames = 0, fpsAt = 0, current = null;
+let ball = null, tap = null, round = Sim.newRound(), anim = 0, flying = false;
+const course = $('course'), cctx = course.getContext('2d');
 
 const view = $('view'), vctx = view.getContext('2d');
 
@@ -235,7 +443,12 @@ function newDetector() {
   buffer = [];
   detector = createSwingDetector(s => {
     $('status').textContent = TEXT[s];
-    if (s === 'ready') beep(880);
+    if (s === 'ready') {
+      const last = buffer[buffer.length - 1];
+      ball = last ? Ball.find(pixels(small), last.lm, tap) : null;
+      $('status').textContent = ball ? 'Ball found. Ready: swing' : $('trigger').value === 'hit' ? 'Ready. No ball seen: tap it' : 'Ready: swing';
+      beep(880);
+    } else if (s !== 'swinging') ball = null;
   }, addSwing);
 }
 
@@ -255,19 +468,24 @@ function paint(ctx, image, lm, flip) {
 }
 
 const small = document.createElement('canvas');
+const pixels = c => c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
 function processFrame(t) {
   const w = video.videoWidth, h = video.videoHeight;
   if (!w) return;
   const k = Math.min(1, 640 / Math.max(w, h));
   small.width = Math.round(w * k); small.height = Math.round(h * k);
-  small.getContext('2d').drawImage(video, 0, 0, small.width, small.height);
+  small.getContext('2d', { willReadFrequently: true }).drawImage(video, 0, 0, small.width, small.height);
   modelClock = Math.max(modelClock + 1, Math.round(performance.now()));
   const lm = landmarker.detectForVideo(small, modelClock).landmarks[0] || null;
-  buffer.push({ t, lm, jpg: small.toDataURL('image/jpeg', 0.6), w: small.width, h: small.height });
+  buffer.push({ t, lm, jpg: small.toDataURL('image/jpeg', 0.75), w: small.width, h: small.height });
   while (t - buffer[0].t > 7000) buffer.shift();
   if (view.width !== small.width || view.height !== small.height) { view.width = small.width; view.height = small.height; }
   paint(vctx, small, lm, mirror);
   detector.push({ t, lm, w, h });
+  if (ball) {
+    vctx.strokeStyle = '#ffd23f'; vctx.lineWidth = 3; vctx.beginPath();
+    vctx.arc(mirror ? view.width - ball.x : ball.x, ball.y, ball.d, 0, 7); vctx.stroke();
+  }
   frames++;
   if (performance.now() - fpsAt > 1000) { $('fps').textContent = frames + ' frames/s'; frames = 0; fpsAt = performance.now(); }
 }
@@ -285,7 +503,7 @@ function loop() {
 
 function show(live) {
   $('setup').hidden = live; $('live').hidden = !live;
-  if (live) { $('summary').hidden = true; $('result').hidden = true; $('replay').hidden = true; swings = []; $('count').textContent = 0; }
+  if (live) { $('summary').hidden = true; $('result').hidden = true; $('replay').hidden = true; swings = []; tap = null; ball = null; $('count').textContent = 0; newCourse(); }
 }
 
 const lockScreen = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
@@ -335,19 +553,70 @@ async function analyseFile(file) {
 }
 
 function stop() {
-  running = false;
+  running = false; cancelAnimationFrame(anim); flying = false;
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   wake?.release().catch(() => {}); wake = null;
   show(false); summarise();
 }
 
-function addSwing(r) {
+/* V7: join the swing with the ball */
+const decode = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+async function frameImage(f) {
+  const c = document.createElement('canvas'); c.width = f.w; c.height = f.h;
+  c.getContext('2d', { willReadFrequently: true }).drawImage(await decode(f.jpg), 0, 0);
+  return pixels(c);
+}
+async function ballResult(r, clip) {
+  const nearest = t => clip.reduce((a, f) => Math.abs(f.t - t) < Math.abs(a.t - t) ? f : a, clip[0]);
+  const address = nearest(r.times.address), ref = await frameImage(address);
+  const found = Ball.find(ref, address.lm, tap);
+  if (!found) return { status: 'none' };
+  const list = [];
+  for (const f of clip.filter(f => f.t >= r.times.impact - 150)) list.push({ t: f.t, img: await frameImage(f) });
+  return Ball.analyse(list, ref, found, r.times.impact, r.hand === 'right' ? 1 : -1);
+}
+const BALL_TEXT = { hit: 'Ball hit', still: 'Practice swing: ball did not move', unsure: 'Could not tell whether the ball was hit', none: 'No ball found' };
+
+function redraw() { Sim.draw(cctx, round); }
+function newCourse() { cancelAnimationFrame(anim); flying = false; round = Sim.newRound(); $('shotInfo').textContent = ''; redraw(); }
+
+function launch(r) {
+  if (round.done) round = Sim.newRound();
+  const downs = good().map(s => s.downMs).sort((a, b) => a - b);
+  const usual = downs[downs.length >> 1] || r.downMs;
+  const power = Math.min(1.1, Math.max(0.85, Math.sqrt(usual / r.downMs)));
+  r.before = { ...round };
+  const shot = Sim.shot(round, $('club').value, power, r.ball.launch);
+  r.carry = shot.carry; r.club = shot.club; flying = true;
+  const info = `${shot.club}: about ${shot.carry} m carry (simulated), ${shot.left} m left. ${shot.note}`;
+  const state = { ...round }, from = shot.from, shown = { ...r.before };
+  shown.strokes += 1;
+  const started = performance.now();
+  const step = now => {
+    const t = (now - started) / 1000;
+    let i = shot.path.findIndex(p => p.t >= t); if (i < 0) i = shot.path.length - 1;
+    Sim.draw(cctx, shown, shot.path[i], shot.path.slice(0, i + 1), from);
+    if (t < shot.path[shot.path.length-1].t + 1.2) { anim = requestAnimationFrame(step); return; }
+    flying = false;
+    if (shot.finished) { Sim.next(round); if (round.done) $('shotInfo').textContent = `${info} Round over: ${round.total} strokes, par 12.`; }
+    redraw();
+  };
+  $('shotInfo').textContent = info;
+  anim = requestAnimationFrame(step);
+}
+
+async function addSwing(r) {
   r.n = swings.length + 1; r.rejected = false;
   r.clip = buffer.filter(f => f.t >= r.times.address - 500);
-  r.mirror = mirror;
+  r.mirror = mirror; r.ball = { status: 'none' };
   swings.push(r);
   if (swings.length > 8) swings[swings.length - 9].clip = null; // limit memory
   current = r; beep(1320); showResult(r); summarise();
+  try { r.ball = await ballResult(r, r.clip); } catch (e) { console.warn(e); r.ball = { status: 'unsure' }; }
+  r.ballStatus = r.ball.status; r.launchDeg = r.ball.launch; r.ballSpeed = r.ball.speed;
+  if (current === r) showResult(r);
+  if (!r.rejected && !flying && ($('trigger').value === 'swing' || r.ball.status === 'hit')) { launch(r); if (current === r) showResult(r); }
+  else if (!flying) $('shotInfo').textContent = BALL_TEXT[r.ball.status] + '. No virtual shot.';
 }
 
 function tip(r) {
@@ -369,7 +638,10 @@ function showResult(r) {
     ['Head movement', r.headPct + '% of shoulders'],
     ['Hips at impact', Math.abs(r.hipPct) + '% ' + (r.hipPct >= 0 ? 'to target' : 'from target')],
     ['Spine tilt: setup → impact', r.tiltAddress + '° → ' + r.tiltImpact + '°'],
-    ['Lead elbow at top', r.leadElbow === null ? 'not visible' : r.leadElbow + '°']
+    ['Lead elbow at top', r.leadElbow === null ? 'not visible' : r.leadElbow + '°'],
+    ['Ball', BALL_TEXT[r.ball.status]],
+    ['Launch angle (rough)', r.ball.launch == null ? 'not measured' : r.ball.launch + '°'],
+    ['Ball speed in view (very rough)', r.ball.speed == null ? 'not measured' : r.ball.speed + ' m/s']
   ];
   $('rStats').replaceChildren(...stats.map(([k, v]) => {
     const d = document.createElement('div'); d.className = 'stat';
@@ -428,9 +700,27 @@ $('rReplay').onclick = () => {
 $('scrub').oninput = e => { halt(); frameAt(+e.target.value); };
 $('play').onclick = play;
 $('close').onclick = () => { halt(); $('replay').hidden = true; };
-$('rReject').onclick = () => { current.rejected = !current.rejected; showResult(current); summarise(); };
+$('rReject').onclick = () => {
+  current.rejected = !current.rejected;
+  // Removing the latest swing also takes back its virtual shot.
+  if (current.rejected && current.before && current === swings[swings.length - 1]) {
+    cancelAnimationFrame(anim); flying = false; round = { ...current.before }; current.before = null; redraw(); $('shotInfo').textContent = 'Shot removed.';
+  }
+  showResult(current); summarise();
+};
+view.onclick = e => {
+  // object-fit: contain can leave bars beside the picture
+  const b = view.getBoundingClientRect(), k = Math.min(b.width / view.width, b.height / view.height);
+  let x = (e.clientX - b.left - (b.width - view.width*k) / 2) / (view.width*k);
+  const y = (e.clientY - b.top - (b.height - view.height*k) / 2) / (view.height*k);
+  if (mirror) x = 1 - x;
+  tap = { x, y };
+  const last = buffer[buffer.length - 1];
+  ball = last ? Ball.find(pixels(small), last.lm, tap) : null;
+  $('status').textContent = ball ? 'Ball found' : 'No ball found there';
+};
 $('csv').onclick = () => {
-  const keys = ['n','rejected','hand','fps','tempo','backMs','downMs','headPct','hipPct','tiltAddress','tiltImpact','leadElbow'];
+  const keys = ['n','rejected','hand','fps','tempo','backMs','downMs','headPct','hipPct','tiltAddress','tiltImpact','leadElbow','ballStatus','launchDeg','ballSpeed','club','carry'];
   const rows = [keys.join(','), ...swings.map(s => keys.map(k => s[k] ?? '').join(','))];
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
   a.download = 'swingpod-session.csv'; a.click();
